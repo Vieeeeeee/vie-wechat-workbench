@@ -1,10 +1,10 @@
 import { FuzzySuggestModal, ItemView, normalizePath, TFile, type App, type WorkspaceLeaf } from "obsidian";
-import { buildBody, copyPlain, copyRich, richPayload, type RichPayload } from "./clipboard";
+import { buildBody, copyImage, copyPlain, copyRich, richPayload, xPayload, type RichPayload } from "./clipboard";
 import { loadImage, parseImageLink, type ImageAsset } from "./images";
 import type WorkbenchPlugin from "./main";
 import { captureNote, currentNote, META_KEYS, safeFileName, type MetaKey, type Metadata, type NoteSnapshot } from "./note";
 import { renderNote, type Article } from "./render";
-import { PHONES, readerMetrics, sanitizeOptions, type SectionKey } from "./settings";
+import { PHONES, readerMetrics, sanitizeOptions, type Platform, type SectionKey } from "./settings";
 import { THEMES, themeById, withTheme } from "./themes";
 
 export const VIEW_TYPE = "vie-wechat-workbench";
@@ -56,6 +56,9 @@ export class WorkbenchView extends ItemView {
   private themeButtons: HTMLButtonElement[] = [];
   private deviceButtons: HTMLButtonElement[] = [];
   private readingButtons: HTMLButtonElement[] = [];
+  private platformButtons: HTMLButtonElement[] = [];
+  private navTitle!: HTMLElement;
+  private imageBar!: HTMLElement;
   private optionInputs: HTMLInputElement[] = [];
   private themeDescription!: HTMLElement;
   private appearanceSelect!: HTMLSelectElement;
@@ -112,6 +115,7 @@ export class WorkbenchView extends ItemView {
     this.buildMetadata();
     this.buildPreviewOptions();
     this.buildToolbar(area);
+    this.imageBar = area.createDiv("vie-mp-x-images");
     this.warnings = area.createDiv("vie-mp-warnings");
     this.buildReader(area);
     this.status = area.createDiv({ cls: "vie-mp-status", attr: { role: "status", "aria-live": "polite", "aria-atomic": "true" } });
@@ -148,6 +152,7 @@ export class WorkbenchView extends ItemView {
   private buildTop(el: HTMLElement): void {
     const top = el.createDiv("vie-mp-top");
     top.createDiv().createEl("h2", { text: "公众号工作台" });
+    this.platformButtons = this.makeToggle(top, [["公众号", "wechat"], ["X 长文", "x"]], (value) => void this.setPlatform(value === "x" ? "x" : "wechat"));
     const bar = top.createDiv("vie-mp-sourcebar");
     this.source = bar.createDiv("vie-mp-source");
     const actions = bar.createDiv("vie-mp-toolbar-actions");
@@ -224,7 +229,7 @@ export class WorkbenchView extends ItemView {
     const group = this.section("metadata", "文章信息 · 单独复制", "vie-mp-metadata");
     group.createEl("p", { cls: "vie-mp-help", text: "信息暂存在插件中，不混入正文，也不改写笔记。" });
     for (const { key, label, limit } of FIELDS) {
-      const wrap = group.createDiv("vie-mp-field");
+      const wrap = group.createDiv({ cls: "vie-mp-field", attr: { "data-field": key } });
       const row = wrap.createDiv("vie-mp-field-label");
       const id = "vie-mp-" + key;
       row.createEl("label", { text: label, attr: { for: id } });
@@ -237,8 +242,9 @@ export class WorkbenchView extends ItemView {
         const count = wrap.createSpan("vie-mp-field-count");
         this.counters.set(key, () => {
           const length = Array.from(input.value).length;
-          count.setText(`${length} / ${limit}`);
-          count.toggleClass("is-over", length > limit);
+          const x = this.platform === "x";
+          count.setText(x ? `${length} 字` : `${length} / ${limit}`);
+          count.toggleClass("is-over", !x && length > limit);
         });
       }
       input.addEventListener("input", () => this.metadataEdited(key));
@@ -247,7 +253,7 @@ export class WorkbenchView extends ItemView {
       const path = this.snapshot?.notePath;
       const file = path ? this.app.vault.getFileByPath(path) : null;
       if (!path || !file) return;
-      delete this.plugin.metadataDrafts[path];
+      delete this.plugin.drafts[this.platform][path];
       this.plugin.saveSoon();
       await this.loadFile(file);
     });
@@ -285,7 +291,7 @@ export class WorkbenchView extends ItemView {
     const toolbar = area.createDiv("vie-mp-toolbar");
     this.stats = toolbar.createDiv("vie-mp-toolbar-main").createSpan("vie-mp-stats");
     const tools = toolbar.createDiv("vie-mp-toolbar-actions");
-    this.makeAction(tools, "复制正文图文", "body", () => this.copyRich()).addClass("mod-cta");
+    this.makeAction(tools, "复制正文", "body", () => this.copyRich()).addClass("mod-cta");
     const more = tools.createEl("details", { cls: "vie-mp-more" });
     more.createEl("summary", { text: "更多" });
     const menu = more.createDiv("vie-mp-menu");
@@ -326,7 +332,9 @@ export class WorkbenchView extends ItemView {
     statusbar.createSpan("vie-mp-phone-island");
     statusbar.createSpan({ text: "▮▮  ▰" });
     const nav = this.shell.createDiv({ cls: "vie-mp-wechat-nav", attr: { "aria-hidden": "true" } });
-    for (const text of ["‹", "微信 · 阅读预览", "···"]) nav.createSpan({ text });
+    nav.createSpan({ text: "‹" });
+    this.navTitle = nav.createSpan();
+    nav.createSpan({ text: "···" });
     this.screen = this.shell.createDiv({ cls: "vie-mp-reader-screen", attr: { role: "region", "aria-label": "文章阅读区", tabindex: "0" } });
     const content = this.screen.createDiv("vie-mp-reader-content");
     const header = content.createDiv("vie-mp-reader-header");
@@ -388,6 +396,47 @@ export class WorkbenchView extends ItemView {
 
   // ---- 状态同步 ----
 
+  private get platform(): Platform {
+    return this.plugin.previewSettings.platform;
+  }
+
+  /** 切换公众号版与 X 长文版，内容来自同一篇笔记。 */
+  async setPlatform(platform: Platform): Promise<void> {
+    if (platform === this.platform) return;
+    this.plugin.previewSettings.platform = platform;
+    this.plugin.saveSoon();
+    this.syncPlatform();
+    const file = this.snapshot ? this.app.vault.getFileByPath(this.snapshot.notePath) : null;
+    if (file) await this.loadFile(file);
+  }
+
+  private syncPlatform(): void {
+    this.contentEl.dataset.platform = this.platform;
+    this.navTitle.setText(this.platform === "x" ? "X · 长文预览" : "微信 · 阅读预览");
+    for (const button of this.platformButtons) button.setAttribute("aria-pressed", String(button.dataset.value === this.platform));
+  }
+
+  /** X 版逐张复制图片的按钮，复制过的会打勾。 */
+  private renderImageBar(ids: string[]): void {
+    this.imageBar.empty();
+    if (this.platform !== "x" || !ids.length) return;
+    this.imageBar.createSpan({ text: "图片：在 X 里选中占位文字，再粘贴" });
+    ids.forEach((id, i) => {
+      const button = this.imageBar.createEl("button", { text: `图 ${i + 1}`, attr: { "aria-label": `复制图 ${i + 1}：${id}` } });
+      button.addEventListener("click", () => {
+        const asset = this.assets.get(id);
+        if (!asset) return;
+        copyImage(this.contentEl.win, asset).then(
+          () => {
+            button.setText(`图 ${i + 1} ✓`);
+            this.showStatus(`图 ${i + 1} 已复制。到 X 里选中【图 ${i + 1}】，直接粘贴。`);
+          },
+          (error: unknown) => this.showError(error),
+        );
+      });
+    });
+  }
+
   private isReady(): boolean {
     return !!this.article && !this.rendering && this.readyGeneration === this.generation && !this.article.warnings.length;
   }
@@ -413,6 +462,7 @@ export class WorkbenchView extends ItemView {
 
   syncPreferences(): void {
     const { previewSettings } = this.plugin;
+    this.syncPlatform();
     this.syncThemeControls();
     this.zoomSelect.value = previewSettings.zoom;
     this.widthSelect.value = String(previewSettings.phoneWidth);
@@ -459,7 +509,7 @@ export class WorkbenchView extends ItemView {
 
   private updatePreviewSurface(): void {
     const theme = themeById(this.plugin.options.theme);
-    const adaptive = this.plugin.options.appearance !== "fixed";
+    const adaptive = this.platform === "x" || this.plugin.options.appearance !== "fixed";
     const dark = adaptive && this.previewDark;
     this.shell.dataset.dark = String(this.previewDark);
     this.screen.setCssStyles({
@@ -489,7 +539,8 @@ export class WorkbenchView extends ItemView {
   private metadataEdited(key: MetaKey): void {
     const path = this.snapshot?.notePath;
     if (path) {
-      this.plugin.metadataDrafts[path] = { ...this.plugin.metadataDrafts[path], [key]: this.fields[key].value };
+      const drafts = this.plugin.drafts[this.platform];
+      drafts[path] = { ...drafts[path], [key]: this.fields[key].value };
       this.plugin.saveSoon();
     }
     this.counters.get(key)?.();
@@ -524,11 +575,11 @@ export class WorkbenchView extends ItemView {
     this.source.setText(file.path);
     this.syncActions();
     try {
-      const snapshot = await captureNote(this.app, file);
+      const snapshot = await captureNote(this.app, file, this.platform);
       if (ticket !== this.sourceSequence || this.closed) return;
       if (this.snapshot?.notePath !== file.path) this.screen.scrollTop = 0;
       this.snapshot = snapshot;
-      const meta = { ...snapshot.metadata, ...this.plugin.metadataDrafts[file.path] };
+      const meta = { ...snapshot.metadata, ...this.plugin.drafts[this.platform][file.path] };
       for (const key of META_KEYS) {
         if (this.fields[key].value !== meta[key]) this.fields[key].value = meta[key];
         this.counters.get(key)?.();
@@ -566,7 +617,7 @@ export class WorkbenchView extends ItemView {
     this.syncActions();
     this.showStatus("正在更新正文排版…");
     try {
-      const { article, assets } = await renderNote(this.app, this.snapshot, { ...this.plugin.options });
+      const { article, assets } = await renderNote(this.app, this.snapshot, { ...this.plugin.options }, this.platform);
       if (ticket !== this.generation || this.closed) return;
       const scroll = this.screen.scrollTop;
       this.paper.replaceChildren(buildBody(article, assets));
@@ -575,10 +626,11 @@ export class WorkbenchView extends ItemView {
       this.assets = assets;
       this.readyGeneration = ticket;
       this.updatePreviewSurface();
+      this.renderImageBar(article.assetIds);
       this.warnings.empty();
       for (const warning of article.warnings) this.warnings.createEl("p", { text: warning });
       this.stats.setText(`${article.plainText.replace(/\s/g, "").length} 字 · ${article.assetIds.length} 处图片`);
-      this.showStatus(article.warnings.length ? "有内容微信放不进去，处理上面的提示后即可复制。" : "已就绪");
+      this.showStatus(article.warnings.length ? "有内容放不进去，处理上面的提示后即可复制。" : "已就绪");
     } catch (error) {
       if (ticket !== this.generation || this.closed) return;
       this.article = undefined;
@@ -598,6 +650,13 @@ export class WorkbenchView extends ItemView {
   }
 
   async copyRich(): Promise<string> {
+    if (this.platform === "x") {
+      this.payload();
+      const payload = xPayload(this.article!);
+      await copyRich(this.contentEl.win, payload);
+      this.showStatus(`X 长文正文已复制${payload.imageCount ? `，含 ${payload.imageCount} 处图片占位` : ""}。标题和封面请单独填写。`);
+      return "已复制正文 ✓";
+    }
     const payload = this.payload();
     await copyRich(this.contentEl.win, payload);
     this.showStatus(`正文图文已复制 · ${payload.imageCount} 处图片。标题、作者、摘要与封面请单独填写。`);
@@ -638,7 +697,7 @@ export class WorkbenchView extends ItemView {
     this.coverArea.empty();
     const path = this.fields.cover.value.trim().replace(/^!?\[\[|\]\]$/g, "");
     if (!path || !this.snapshot) return;
-    let message = "封面在微信里单独设置，不会随正文复制。";
+    let message = `封面在${this.platform === "x" ? " X " : "微信"}里单独上传，不会随正文复制。`;
     try {
       const asset = await loadImage(this.app, this.snapshot.notePath, parseImageLink(path).link, this.plugin.options.compressImages);
       if (ticket !== this.coverSequence || this.closed) return;

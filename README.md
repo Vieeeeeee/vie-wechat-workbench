@@ -1,8 +1,8 @@
 # Vie WeChat Workbench · 公众号工作台
 
-Format Markdown notes for WeChat Official Accounts: pick one of eight restrained templates, check the result in a phone-size preview, copy, and paste into the WeChat editor. The interface is in Chinese.
+Format Markdown notes for WeChat Official Accounts: pick one of eight restrained templates, check the result in a phone-size preview, copy, and paste into the WeChat editor. The same note can also be copied as an X Article. The interface is in Chinese.
 
-把 Obsidian 笔记排成公众号图文：选模板，看手机预览，一键复制，粘进微信编辑器。
+把 Obsidian 笔记排成公众号图文：选模板，看手机预览，一键复制，粘进微信编辑器。同一篇笔记还能出一份 X 长文版。
 
 ![公众号工作台](images/screenshot.png)
 
@@ -10,6 +10,7 @@ Format Markdown notes for WeChat Official Accounts: pick one of eight restrained
 
 - **八款克制的模板**：杂志长文、极简专栏、设计提案、温和随笔、研究手记、作品画廊、一封来信、清晰简报。靠字号、间距、对齐和一个点色区分，不堆装饰。
 - **明暗都能读**：默认继承微信的文字颜色，只给章节和细线留点色。
+- **一篇笔记，两个版本**：顶部切换“公众号”和“X 长文”，正文共用，只有不同的段落分开写。
 - **图片一起走**：仓库里的图片随正文复制，超过 1.5MB 的自动缩小，原图不动。
 - **不会悄悄丢内容**：遇到微信放不进去的内容会说明原因并停止复制。
 - **完全本地**：不需要公众号账号、AppSecret 或任何登录。
@@ -18,12 +19,34 @@ Format Markdown notes for WeChat Official Accounts: pick one of eight restrained
 
 1. 打开一篇笔记，点左侧的报纸图标，或在命令面板运行“打开工作台”。
 2. 选模板，按需调整点色、字号和行距。
-3. 点“复制正文图文”，到微信公众平台的编辑器里粘贴。
+3. 点“复制正文”，到微信公众平台的编辑器里粘贴。
 4. 标题、作者、摘要在“文章信息”里分别复制。封面在微信里单独上传。
 
 笔记属性里的 `标题`、`作者`、`摘要`、`封面`（或 `title`、`author`、`digest`、`cover`）会自动读取。
 
-命令“排版并复制正文图文”可以一步完成，适合绑定快捷键。
+命令“复制公众号正文图文”和“复制 X 长文正文”可以一步完成，适合绑定快捷键。
+
+## 同步发 X 长文
+
+X 长文需要有发布 Articles 权限的 X 账号。
+
+1. 顶部切到“X 长文”，点“复制正文”，粘进 X 的 Articles 编辑器。
+2. X 不接收粘贴进来的图片，所以正文里会留下“【图 1】”这样的占位。选中占位，在工作台点对应的图片按钮，再粘贴替换。
+3. 封面在 X 里单独上传，按 5:2 显示。
+
+X 版只保留标题、段落、列表、引用、粗斜体和链接，不带模板样式；表格会画成图片，代码块和提示框转为引用，分隔线省略。
+
+只给一个平台看的段落，写成提示框：
+
+```markdown
+> [!公众号]
+> 只出现在公众号版
+
+> [!x]
+> 只出现在 X 版
+```
+
+标题和封面不同时，在笔记属性里加 `X标题`、`X封面`（或 `x_title`、`x_cover`），不加就用通用的。
 
 ## 支持的内容
 

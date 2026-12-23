@@ -14,11 +14,15 @@ export interface RenderOptions {
   captions: boolean;
 }
 
+/** 同一篇笔记的两个输出版本。 */
+export type Platform = "wechat" | "x";
+
 export type SectionKey = "templates" | "typography" | "appearance" | "metadata" | "preview";
 
 export interface PreviewSettings {
   controlsHidden: boolean;
   sections: Record<SectionKey, boolean>;
+  platform: Platform;
   device: "phone" | "desktop";
   phoneWidth: number;
   zoom: "fit" | "actual";
@@ -54,6 +58,7 @@ export function sanitizePreview(value: Partial<PreviewSettings> = {}): PreviewSe
   return {
     controlsHidden: value.controlsHidden === true,
     sections,
+    platform: value.platform === "x" ? "x" : "wechat",
     device: value.device === "desktop" ? "desktop" : "phone",
     phoneWidth: Number(value.phoneWidth) in PHONES ? Number(value.phoneWidth) : 375,
     zoom: value.zoom === "actual" ? "actual" : "fit",

@@ -1,4 +1,4 @@
-import { arrayBufferToBase64, TFile, type App } from "obsidian";
+import { arrayBufferToBase64, base64ToArrayBuffer, TFile, type App } from "obsidian";
 
 export interface ImageAsset {
   id: string;
@@ -50,6 +50,11 @@ function hasTransparency(ctx: CanvasRenderingContext2D, width: number, height: n
   return false;
 }
 
+/** toBlob 会被浏览器推迟到空闲时执行，可能等上几秒；这里用同步编码。 */
+export function encodeCanvas(canvas: HTMLCanvasElement, type: ImageAsset["mime"], quality?: number): ArrayBuffer {
+  return base64ToArrayBuffer(canvas.toDataURL(type, quality).split(",")[1] ?? "");
+}
+
 /** 重新编码为微信可接受的 PNG/JPEG，长边不超过 1920。 */
 async function reencode(bytes: Uint8Array<ArrayBuffer>, mime: string): Promise<{ bytes: ArrayBuffer; mime: ImageAsset["mime"] }> {
   const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
@@ -67,9 +72,7 @@ async function reencode(bytes: Uint8Array<ArrayBuffer>, mime: string): Promise<{
     if (!ctx) throw new Error("无法处理图片");
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
     const type = mime !== "image/jpeg" && hasTransparency(ctx, canvas.width, canvas.height) ? "image/png" : "image/jpeg";
-    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, type, 0.9));
-    if (!blob) throw new Error("无法处理图片");
-    return { bytes: await blob.arrayBuffer(), mime: type };
+    return { bytes: encodeCanvas(canvas, type, 0.9), mime: type };
   } finally {
     URL.revokeObjectURL(url);
   }

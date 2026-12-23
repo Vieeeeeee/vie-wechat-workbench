@@ -1,4 +1,5 @@
 import { TFile, type App } from "obsidian";
+import type { Platform } from "./settings";
 
 export type MetaKey = "title" | "author" | "digest" | "cover";
 export type Metadata = Record<MetaKey, string>;
@@ -10,11 +11,14 @@ export interface NoteSnapshot {
   metadata: Metadata;
 }
 
-export function readMetadata(front: Record<string, unknown>, basename: string): Metadata {
+export function readMetadata(front: Record<string, unknown>, basename: string, platform: Platform): Metadata {
   const get = (...keys: string[]) => {
     const value = keys.map((k) => front[k]).find((v) => v !== undefined && v !== null);
     return typeof value === "string" || typeof value === "number" ? String(value) : Array.isArray(value) ? value.join("、") : "";
   };
+  if (platform === "x") {
+    return { title: get("X标题", "x_title", "标题", "title") || basename, author: "", digest: "", cover: get("X封面", "x_cover", "封面", "cover") };
+  }
   return { title: get("标题", "title") || basename, author: get("作者", "author"), digest: get("摘要", "digest", "description"), cover: get("封面", "cover") };
 }
 
@@ -26,10 +30,10 @@ export function safeFileName(name: string): string {
   return name.replace(/[<>:"/\\|?*]/g, "_").trim().slice(0, 100) || "公众号文章";
 }
 
-export async function captureNote(app: App, file: TFile): Promise<NoteSnapshot> {
+export async function captureNote(app: App, file: TFile, platform: Platform): Promise<NoteSnapshot> {
   const markdown = await app.vault.cachedRead(file);
   const front: Record<string, unknown> = app.metadataCache.getFileCache(file)?.frontmatter ?? {};
-  return { notePath: file.path, markdown: stripFrontmatter(markdown), metadata: readMetadata(front, file.basename) };
+  return { notePath: file.path, markdown: stripFrontmatter(markdown), metadata: readMetadata(front, file.basename, platform) };
 }
 
 const isNote = (file: unknown): file is TFile => file instanceof TFile && file.extension === "md";

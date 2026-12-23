@@ -1,7 +1,7 @@
 import { debounce, Notice, Plugin, TFile, type WorkspaceLeaf } from "obsidian";
 import { clearImageCache } from "./images";
 import { currentNote, META_KEYS, type Metadata } from "./note";
-import { sanitizeOptions, sanitizePreview, type PreviewSettings, type RenderOptions } from "./settings";
+import { sanitizeOptions, sanitizePreview, type Platform, type PreviewSettings, type RenderOptions } from "./settings";
 import { WorkbenchSettingTab } from "./settings-tab";
 import { THEMES } from "./themes";
 import { VIEW_TYPE, WorkbenchView } from "./view";
@@ -10,13 +10,14 @@ interface SavedData {
   options?: Partial<RenderOptions>;
   previewSettings?: Partial<PreviewSettings>;
   metadataDrafts?: Record<string, unknown>;
+  xMetadataDrafts?: Record<string, unknown>;
 }
 
 export default class WorkbenchPlugin extends Plugin {
   options: RenderOptions = sanitizeOptions();
   previewSettings: PreviewSettings = sanitizePreview();
-  /** 按笔记路径暂存的标题、作者、摘要、封面。 */
-  metadataDrafts: Record<string, Partial<Metadata>> = {};
+  /** 按平台、笔记路径暂存的标题、作者、摘要、封面。 */
+  drafts: Record<Platform, Record<string, Partial<Metadata>>> = { wechat: {}, x: {} };
   private saveQueue: Promise<void> = Promise.resolve();
   /** 连续输入时合并写盘。 */
   readonly saveSoon = debounce(() => this.attempt("保存设置", () => this.save()), 500, true);
@@ -25,7 +26,7 @@ export default class WorkbenchPlugin extends Plugin {
     const saved = ((await this.loadData()) ?? {}) as SavedData;
     this.options = sanitizeOptions(saved.options);
     this.previewSettings = sanitizePreview(saved.previewSettings);
-    this.metadataDrafts = cleanDrafts(saved.metadataDrafts);
+    this.drafts = { wechat: cleanDrafts(saved.metadataDrafts), x: cleanDrafts(saved.xMetadataDrafts) };
 
     this.registerView(VIEW_TYPE, (leaf) => new WorkbenchView(leaf, this));
     this.addSettingTab(new WorkbenchSettingTab(this.app, this));
@@ -34,33 +35,54 @@ export default class WorkbenchPlugin extends Plugin {
     this.addCommand({ id: "open", name: "打开工作台", callback: open });
     this.addCommand({
       id: "copy-body",
-      name: "排版并复制正文图文",
+      name: "复制公众号正文图文",
       callback: () =>
         this.attempt("复制正文", async () => {
           const view = await this.open();
+          await view.setPlatform("wechat");
           await view.copyRich();
           new Notice("正文图文已复制，可以去微信粘贴了");
+        }),
+    });
+    this.addCommand({
+      id: "copy-x",
+      name: "复制 X 长文正文",
+      callback: () =>
+        this.attempt("复制 X 长文", async () => {
+          const view = await this.open();
+          await view.setPlatform("x");
+          await view.copyRich();
+          new Notice("X 长文正文已复制，图片请在工作台里逐张复制");
         }),
     });
     for (const theme of THEMES) {
       this.addCommand({
         id: "convert-" + theme.id,
         name: "一键排版 · " + theme.name,
-        callback: () => this.attempt("排版", async () => (await this.open()).selectTheme(theme.id)),
+        callback: () => this.attempt("排版", async () => {
+          const view = await this.open();
+          await view.setPlatform("wechat");
+          await view.selectTheme(theme.id);
+        }),
       });
     }
 
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
-      const draft = this.metadataDrafts[oldPath];
-      if (!(file instanceof TFile) || !draft) return;
-      delete this.metadataDrafts[oldPath];
-      this.metadataDrafts[file.path] = draft;
-      this.saveSoon();
+      if (!(file instanceof TFile)) return;
+      for (const drafts of Object.values(this.drafts)) {
+        const draft = drafts[oldPath];
+        if (!draft) continue;
+        delete drafts[oldPath];
+        drafts[file.path] = draft;
+        this.saveSoon();
+      }
     }));
     this.registerEvent(this.app.vault.on("delete", (file) => {
-      if (!this.metadataDrafts[file.path]) return;
-      delete this.metadataDrafts[file.path];
-      this.saveSoon();
+      for (const drafts of Object.values(this.drafts)) {
+        if (!drafts[file.path]) continue;
+        delete drafts[file.path];
+        this.saveSoon();
+      }
     }));
   }
 
@@ -98,7 +120,7 @@ export default class WorkbenchPlugin extends Plugin {
   }
 
   async save(): Promise<void> {
-    const data = structuredClone({ options: this.options, previewSettings: this.previewSettings, metadataDrafts: this.metadataDrafts });
+    const data = structuredClone({ options: this.options, previewSettings: this.previewSettings, metadataDrafts: this.drafts.wechat, xMetadataDrafts: this.drafts.x });
     this.saveQueue = this.saveQueue.catch(() => undefined).then(() => this.saveData(data));
     await this.saveQueue;
   }

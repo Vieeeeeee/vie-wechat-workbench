@@ -37,3 +37,18 @@
 @container(max-width:920px){.vie-mp-toolbar-main{display:none}}
 @container(max-width:700px){.vie-mp-grid{grid-template-columns:190px minmax(0,1fr);gap:8px}.vie-mp-top{gap:10px}.vie-mp-top h2{font-size:12px}.vie-mp-toolbar>.vie-mp-preview-top{min-width:220px}.vie-mp-toolbar>.vie-mp-toolbar-actions{width:auto}.vie-mp-reader-width{display:none}.vie-mp-source{max-width:180px}}
 @container(max-width:580px){.vie-mp{padding:8px!important}.vie-mp-grid{grid-template-columns:156px minmax(0,1fr)}.vie-mp-toolbar{flex-direction:row;align-items:center}.vie-mp-source{display:none}.vie-mp-sourcebar{justify-content:flex-end}.vie-mp-toolbar>.vie-mp-preview-top{min-width:0;flex-wrap:wrap}.vie-mp-preview-top>select{max-width:98px}.vie-mp-reader-viewport{padding:8px}.vie-mp-paper-area{padding:6px}.vie-mp-top h2{font-size:12px}}
+
+/* 1.1: 公众号 / X 长文双版本。X 版正文不带行内样式，预览样式写在这里。 */
+.vie-mp-top>.vie-mp-reading-toggle button{font-size:11px;min-height:28px;padding:3px 10px}
+.vie-mp[data-platform=x] :is(.vie-mp-templates,.vie-mp-templates+.vie-mp-details,.vie-mp-templates+.vie-mp-details+.vie-mp-details,.vie-mp-more,.vie-mp-reader-account,.vie-mp-reader-footer,[data-field=author],[data-field=digest]){display:none}
+.vie-mp-x-images{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:10px;color:var(--text-muted);flex:none;max-height:64px;overflow:auto}
+.vie-mp-x-images:empty{display:none}
+.vie-mp-x-images button{min-height:24px;padding:2px 8px;font-size:10px;box-shadow:none}
+.vie-mp[data-platform=x] .vie-mp-paper{font-size:17px;line-height:1.65;counter-reset:vie-image}
+.vie-mp[data-platform=x] .vie-mp-paper :is(p,ul,ol,blockquote){margin:0 0 20px}
+.vie-mp[data-platform=x] .vie-mp-paper h2{font-size:22px;font-weight:700;line-height:1.4;margin:34px 0 14px;color:inherit}
+.vie-mp[data-platform=x] .vie-mp-paper blockquote{padding:0 0 0 14px;border:0;border-left:3px solid var(--reader-line);color:inherit;background:transparent}
+.vie-mp[data-platform=x] .vie-mp-paper li>p,.vie-mp[data-platform=x] .vie-mp-paper blockquote>p:last-child{margin-bottom:4px}
+.vie-mp[data-platform=x] .vie-mp-paper img{display:block;width:100%;border-radius:10px}
+.vie-mp[data-platform=x] .vie-mp-paper p:has(>img)::before{counter-increment:vie-image;content:"图 " counter(vie-image);display:block;font-size:11px;opacity:.5;margin-bottom:4px}
+.vie-mp[data-platform=x] .vie-mp-paper a{color:#1d9bf0;text-decoration:none}

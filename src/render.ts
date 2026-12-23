@@ -1,7 +1,8 @@
 import { Component, MarkdownRenderer, type App } from "obsidian";
 import { IMAGE_EXTENSIONS, loadImage, parseImageLink, type ImageAsset } from "./images";
 import type { NoteSnapshot } from "./note";
-import type { RenderOptions } from "./settings";
+import type { Platform, RenderOptions } from "./settings";
+import { tableToImage } from "./table-image";
 import { bodyStyle, bodyStyles, type PartName, type StyleMap } from "./themes";
 
 export interface Article {
@@ -17,21 +18,24 @@ export interface RenderResult {
 }
 
 const all = (root: Element, selector: string) => Array.from(root.querySelectorAll<HTMLElement>(selector));
+/** 只属于某个平台的段落：> [!公众号] 或 > [!x]。 */
+const PLATFORM_BLOCKS: Record<string, Platform> = { wechat: "wechat", 公众号: "wechat", 微信: "wechat", x: "x", twitter: "x" };
 const unwrap = (el: Element) => el.replaceWith(...Array.from(el.childNodes));
 
-/** 处理一篇笔记：先把 Obsidian 的渲染结果换成微信留得住的结构，再写入行内样式。 */
+/** 处理公众号版：先把 Obsidian 的渲染结果换成微信留得住的结构，再写入行内样式。 */
 class Converter {
   readonly warnings = new Set<string>();
   readonly assets = new Map<string, ImageAsset>();
   /** 不按标签名取样式的节点。 */
   private readonly custom = new Map<Element, string>();
-  private readonly styles: StyleMap;
+  protected readonly styles: StyleMap;
+  protected readonly platform: Platform = "wechat";
 
   constructor(
-    private readonly app: App,
-    private readonly note: NoteSnapshot,
-    private readonly options: RenderOptions,
-    private readonly root: HTMLElement,
+    protected readonly app: App,
+    protected readonly note: NoteSnapshot,
+    protected readonly options: RenderOptions,
+    protected readonly root: HTMLElement,
   ) {
     this.styles = bodyStyles(options);
   }
@@ -41,6 +45,7 @@ class Converter {
   }
 
   async run(): Promise<void> {
+    this.pickPlatform();
     this.dropInterface();
     this.rejectUnsupported();
     this.convertTasks();
@@ -51,6 +56,16 @@ class Converter {
     const footnotes = this.convertFootnotes();
     this.convertLinks(footnotes);
     this.applyStyles();
+  }
+
+  /** 留下本平台专属段落的内容，去掉另一平台的。 */
+  private pickPlatform(): void {
+    for (const el of all(this.root, ".callout").reverse()) {
+      const target = PLATFORM_BLOCKS[(el.dataset.callout ?? "").toLowerCase()];
+      if (!target) continue;
+      if (target === this.platform) el.replaceWith(...Array.from(el.querySelector(":scope > .callout-content")?.childNodes ?? []));
+      else el.remove();
+    }
   }
 
   private dropInterface(): void {
@@ -90,7 +105,7 @@ class Converter {
     }
   }
 
-  private convertCallouts(): void {
+  protected convertCallouts(): void {
     // 从内到外，嵌套的提示框也能处理。
     for (const el of all(this.root, ".callout").reverse()) {
       const box = createEl("section");
@@ -103,7 +118,7 @@ class Converter {
     }
   }
 
-  private convertCode(): void {
+  protected convertCode(): void {
     for (const pre of all(this.root, "pre")) {
       const box = createEl("section");
       const code = box.createEl("code");
@@ -139,7 +154,7 @@ class Converter {
     }
   }
 
-  private convertTables(): void {
+  protected convertTables(): void {
     for (const table of all(this.root, "table")) {
       for (const cell of all(table, "th,td")) {
         const align = cell.style.textAlign || cell.getAttribute("align") || "left";
@@ -153,7 +168,7 @@ class Converter {
   }
 
   private async convertImages(): Promise<void> {
-    for (const el of all(this.root, ".internal-embed,img")) {
+    for (const el of all(this.root, ".internal-embed,img:not([data-vie-asset])")) {
       if (!this.root.contains(el)) continue;
       const raw = el.getAttribute("src") ?? "";
       const { link, width } = parseImageLink(raw);
@@ -168,7 +183,7 @@ class Converter {
         const alt = (el.getAttribute("alt") ?? "").trim();
         el.replaceWith(img);
         const named = alt && alt !== raw && alt !== link && !IMAGE_EXTENSIONS.test(alt) && !/^\d+(x\d+)?$/.test(alt);
-        if (this.options.captions && named) {
+        if (this.platform === "wechat" && this.options.captions && named) {
           const caption = createSpan({ text: alt });
           this.part(caption, "caption");
           img.after(caption);
@@ -212,7 +227,7 @@ class Converter {
         unwrap(a);
         continue;
       }
-      if (!this.options.linkNotes || url.hostname === "mp.weixin.qq.com") continue;
+      if (this.platform === "x" || !this.options.linkNotes || url.hostname === "mp.weixin.qq.com") continue;
       const text = a.textContent?.trim() ?? "";
       if (text !== href) {
         const index = offset + notes.length + 1;
@@ -231,7 +246,7 @@ class Converter {
     this.root.append(heading, ...lines);
   }
 
-  private applyStyles(): void {
+  protected applyStyles(): void {
     for (const el of all(this.root, "*")) {
       const keep = ["data-vie-asset", "colspan", "rowspan", "start"].map((name) => [name, el.getAttribute(name)] as const);
       const href = el.tagName === "A" ? el.getAttribute("href") : null;
@@ -248,15 +263,88 @@ class Converter {
   }
 }
 
-export async function renderNote(app: App, note: NoteSnapshot, options: RenderOptions): Promise<RenderResult> {
+/** 处理 X 长文版：X 只认标题、粗斜体、引用、列表和链接，其余换成等价写法，不带任何样式。 */
+class XConverter extends Converter {
+  protected readonly platform = "x";
+
+  protected convertCallouts(): void {
+    for (const el of all(this.root, ".callout").reverse()) {
+      const quote = createEl("blockquote");
+      const title = el.querySelector(":scope > .callout-title .callout-title-inner")?.textContent?.trim();
+      if (title) quote.createEl("p").createEl("strong", { text: title });
+      quote.append(...Array.from(el.querySelector(":scope > .callout-content")?.childNodes ?? []));
+      el.replaceWith(quote);
+    }
+  }
+
+  protected convertCode(): void {
+    super.convertCode();
+    for (const code of all(this.root, "section > code")) {
+      const quote = createEl("blockquote");
+      quote.append(...Array.from(code.childNodes));
+      code.parentElement?.replaceWith(quote);
+    }
+  }
+
+  protected convertTables(): void {
+    all(this.root, "table").forEach((table, i) => {
+      const asset = tableToImage(table as HTMLTableElement, `table-${i + 1}`);
+      this.assets.set(asset.id, asset);
+      const line = createEl("p");
+      line.createEl("img", { attr: { "data-vie-asset": asset.id } });
+      table.replaceWith(line);
+    });
+  }
+
+  protected applyStyles(): void {
+    for (const el of all(this.root, "h1")) el.replaceWith(createEl("h2", { text: el.textContent ?? "" }));
+    for (const el of all(this.root, "h3,h4,h5,h6")) {
+      const line = createEl("p");
+      line.createEl("strong", { text: el.textContent ?? "" });
+      el.replaceWith(line);
+    }
+    all(this.root, "hr").forEach((el) => el.remove());
+    all(this.root, "mark,code,sup,sub,span,div,section").reverse().forEach(unwrap);
+    this.isolateImages();
+    for (const el of all(this.root, "*")) {
+      for (const { name } of Array.from(el.attributes)) if (!["href", "start", "data-vie-asset"].includes(name)) el.removeAttribute(name);
+    }
+    for (const p of all(this.root, "p")) if (!p.querySelector("img") && !p.textContent?.trim()) p.remove();
+  }
+
+  /** 图片各占一段，粘贴后占位文字也独立成行。 */
+  private isolateImages(): void {
+    for (const p of all(this.root, "p")) {
+      if (!p.querySelector(":scope > img") || p.childNodes.length === 1) continue;
+      const parts: HTMLElement[] = [];
+      let line: HTMLElement | null = null;
+      for (const node of Array.from(p.childNodes)) {
+        if (node.nodeName === "IMG") {
+          const own = createEl("p");
+          own.append(node);
+          parts.push(own);
+          line = null;
+        } else if (line) line.append(node);
+        else if (node.nodeName !== "BR" && node.textContent?.trim()) {
+          line = createEl("p");
+          line.append(node);
+          parts.push(line);
+        }
+      }
+      p.replaceWith(...parts);
+    }
+  }
+}
+
+export async function renderNote(app: App, note: NoteSnapshot, options: RenderOptions, platform: Platform): Promise<RenderResult> {
   const root = createEl("section");
   const owner = new Component();
   owner.load();
   try {
     await MarkdownRenderer.render(app, note.markdown, root, note.notePath, owner);
-    const converter = new Converter(app, note, options, root);
+    const converter = new (platform === "x" ? XConverter : Converter)(app, note, options, root);
     await converter.run();
-    root.setAttribute("style", bodyStyle(options));
+    if (platform === "wechat") root.setAttribute("style", bodyStyle(options));
     return {
       article: {
         root,

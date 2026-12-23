@@ -1,4 +1,4 @@
-import type { ImageAsset } from "./images";
+import { encodeCanvas, type ImageAsset } from "./images";
 import type { Article } from "./render";
 
 export interface RichPayload {
@@ -35,6 +35,15 @@ function toPlainText(body: HTMLElement): string {
   return (root.textContent ?? "").replace(/\u00a0/g, " ").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+/** X 长文：图片粘贴会丢失，正文里先放编号占位，图片再逐张复制。 */
+export function xPayload(article: Article): RichPayload {
+  if (article.warnings.length) throw new Error("请先解决正文中的提示，再复制");
+  const root = article.root.cloneNode(true) as HTMLElement;
+  const images = Array.from(root.querySelectorAll("img"));
+  images.forEach((img, i) => img.replaceWith(`【图 ${i + 1}】`));
+  return { html: root.innerHTML, text: toPlainText(root), imageCount: images.length };
+}
+
 export function richPayload(article: Article, assets: Map<string, ImageAsset>, textOnly = false): RichPayload {
   if (article.warnings.length) throw new Error("请先解决正文中的提示，再复制或导出");
   const body = buildBody(article, assets, textOnly);
@@ -63,6 +72,20 @@ export async function copyRich(win: Window, payload: RichPayload): Promise<void>
       new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([payload.text], { type: "text/plain" }) }),
     ]),
   );
+}
+
+/** 系统剪贴板只收 PNG；长边收到 1600，避免体积过大。 */
+export async function copyImage(win: Window, asset: ImageAsset): Promise<void> {
+  const image = new Image();
+  image.src = asset.url;
+  await image.decode();
+  const scale = Math.min(1, 1600 / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = createEl("canvas");
+  canvas.width = Math.round(image.naturalWidth * scale);
+  canvas.height = Math.round(image.naturalHeight * scale);
+  canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const blob = new Blob([encodeCanvas(canvas, "image/png")], { type: "image/png" });
+  await write(win, () => win.navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]));
 }
 
 export async function copyPlain(win: Window, text: string): Promise<void> {
