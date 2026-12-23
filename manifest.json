@@ -1,7 +1,7 @@
 {
 	"id": "vie-wechat-workbench",
 	"name": "Vie WeChat Workbench",
-	"version": "1.1.0",
+	"version": "1.1.1",
 	"minAppVersion": "1.8.7",
 	"description": "Format Markdown notes for WeChat Official Accounts and X Articles from one note, with eight restrained templates, a phone-size preview and rich copy.",
 	"author": "Vie",

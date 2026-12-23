@@ -1,4 +1,4 @@
-import { FuzzySuggestModal, ItemView, normalizePath, TFile, type App, type WorkspaceLeaf } from "obsidian";
+import { FileSystemAdapter, FuzzySuggestModal, ItemView, normalizePath, Platform as Device, TFile, type App, type WorkspaceLeaf } from "obsidian";
 import { buildBody, copyImage, copyPlain, copyRich, richPayload, xPayload, type RichPayload } from "./clipboard";
 import { loadImage, parseImageLink, type ImageAsset } from "./images";
 import type WorkbenchPlugin from "./main";
@@ -151,11 +151,10 @@ export class WorkbenchView extends ItemView {
 
   private buildTop(el: HTMLElement): void {
     const top = el.createDiv("vie-mp-top");
-    top.createDiv().createEl("h2", { text: "公众号工作台" });
+    top.createEl("h2", { text: "公众号工作台" });
     this.platformButtons = this.makeToggle(top, [["公众号", "wechat"], ["X 长文", "x"]], (value) => void this.setPlatform(value === "x" ? "x" : "wechat"));
-    const bar = top.createDiv("vie-mp-sourcebar");
-    this.source = bar.createDiv("vie-mp-source");
-    const actions = bar.createDiv("vie-mp-toolbar-actions");
+    this.source = top.createDiv("vie-mp-source");
+    const actions = top.createDiv("vie-mp-actions");
     this.makeAction(actions, "同步笔记", "other", () => this.loadCurrent());
     this.controlsToggle = actions.createEl("button");
     this.controlsToggle.addEventListener("click", () => {
@@ -166,7 +165,7 @@ export class WorkbenchView extends ItemView {
   }
 
   private section(key: SectionKey, title: string, cls = ""): HTMLDetailsElement {
-    const group = this.controls.createEl("details", { cls: ("vie-mp-details " + cls).trim() });
+    const group = this.controls.createEl("details", { cls: ("vie-mp-section " + cls).trim() });
     group.createEl("summary", { text: title });
     group.open = this.plugin.previewSettings.sections[key];
     group.addEventListener("toggle", () => {
@@ -178,7 +177,7 @@ export class WorkbenchView extends ItemView {
   }
 
   private buildTemplates(): void {
-    const group = this.section("templates", "排版样式", "vie-mp-templates");
+    const group = this.section("templates", "排版样式", "is-wechat-only");
     const cards = group.createDiv({ cls: "vie-mp-theme-grid", attr: { role: "group", "aria-label": "排版模板" } });
     for (const theme of THEMES) {
       const card = cards.createEl("button", { cls: "vie-mp-theme-card", attr: { "data-theme": theme.id, "aria-label": theme.name + "：" + theme.description } });
@@ -193,7 +192,7 @@ export class WorkbenchView extends ItemView {
   }
 
   private buildTypography(): void {
-    const group = this.section("typography", "字号与间距");
+    const group = this.section("typography", "字号与间距", "is-wechat-only");
     const row = group.createDiv("vie-mp-option-grid");
     const color = row.createEl("label", { text: "点色" }).createEl("input", { type: "color" });
     const font = row.createEl("label", { text: "字号" }).createEl("input", { type: "number", attr: { min: "12", max: "24" } });
@@ -214,7 +213,7 @@ export class WorkbenchView extends ItemView {
   }
 
   private buildAppearance(): void {
-    const group = this.section("appearance", "阅读配色");
+    const group = this.section("appearance", "阅读配色", "is-wechat-only");
     this.appearanceSelect = group.createEl("select", { attr: { "aria-label": "文章配色" } });
     this.appearanceSelect.createEl("option", { value: "adaptive", text: "明暗自适应 · 推荐" });
     this.appearanceSelect.createEl("option", { value: "fixed", text: "固定浅色底" });
@@ -226,26 +225,32 @@ export class WorkbenchView extends ItemView {
   }
 
   private buildMetadata(): void {
-    const group = this.section("metadata", "文章信息 · 单独复制", "vie-mp-metadata");
-    group.createEl("p", { cls: "vie-mp-help", text: "信息暂存在插件中，不混入正文，也不改写笔记。" });
+    const group = this.section("metadata", "文章信息");
     for (const { key, label, limit } of FIELDS) {
       const wrap = group.createDiv({ cls: "vie-mp-field", attr: { "data-field": key } });
       const row = wrap.createDiv("vie-mp-field-label");
       const id = "vie-mp-" + key;
       row.createEl("label", { text: label, attr: { for: id } });
-      if (key !== "cover") this.makeAction(row, "复制" + label, "meta", () => this.copyMeta(key, label), key).addClass("vie-mp-field-copy");
-      const input: Field = key === "digest" ? wrap.createEl("textarea") : wrap.createEl("input", { type: "text" });
-      input.id = id;
-      this.fields[key] = input;
-      if (key === "cover") input.placeholder = "选择或填写仓库图片路径";
       if (limit) {
-        const count = wrap.createSpan("vie-mp-field-count");
+        const count = row.createSpan("vie-mp-field-count");
         this.counters.set(key, () => {
-          const length = Array.from(input.value).length;
+          const length = Array.from(this.fields[key].value).length;
           const x = this.platform === "x";
           count.setText(x ? `${length} 字` : `${length} / ${limit}`);
           count.toggleClass("is-over", !x && length > limit);
         });
+      }
+      const buttons = row.createDiv("vie-mp-field-actions");
+      if (key === "cover") {
+        this.makeAction(buttons, "选择封面", "other", async () => this.pickCover());
+        this.makeAction(buttons, "复制路径", "meta", () => this.copyCoverPath(), key);
+      } else this.makeAction(buttons, "复制" + label, "meta", () => this.copyMeta(key, label), key);
+      const input: Field = key === "digest" ? wrap.createEl("textarea") : wrap.createEl("input", { type: "text" });
+      input.id = id;
+      this.fields[key] = input;
+      if (key === "cover") {
+        input.placeholder = "仓库里的图片路径";
+        this.coverArea = wrap.createDiv("vie-mp-cover-area");
       }
       input.addEventListener("input", () => this.metadataEdited(key));
     }
@@ -256,41 +261,43 @@ export class WorkbenchView extends ItemView {
       delete this.plugin.drafts[this.platform][path];
       this.plugin.saveSoon();
       await this.loadFile(file);
-    });
-    this.makeAction(group, "选择封面", "other", async () => {
-      new CoverPicker(this.app, (file) => {
-        this.fields.cover.value = file.path;
-        this.metadataEdited("cover");
-      }).open();
-    });
-    this.coverArea = group.createDiv("vie-mp-cover-area");
+    }).addClass("vie-mp-restore");
+    group.createEl("p", { cls: "vie-mp-help", text: "逐项复制到对应栏位，封面单独上传。在这里修改不会改动笔记。" });
+  }
+
+  private pickCover(): void {
+    new CoverPicker(this.app, (file) => {
+      this.fields.cover.value = file.path;
+      this.metadataEdited("cover");
+    }).open();
   }
 
   private buildPreviewOptions(): void {
-    const group = this.section("preview", "阅读预览设置");
+    const group = this.section("preview", "预览设置");
     const width = group.createEl("label", { cls: "vie-mp-field" });
-    width.createSpan({ text: "手机画布宽度" });
+    width.createDiv({ cls: "vie-mp-field-label", text: "手机宽度" });
     this.widthSelect = width.createEl("select");
     for (const n of Object.keys(PHONES)) this.widthSelect.createEl("option", { value: n, text: n + " px" });
     this.widthSelect.addEventListener("change", () => {
       this.plugin.previewSettings.phoneWidth = Number(this.widthSelect.value);
       this.previewChanged();
     });
-    const account = group.createEl("label", { cls: "vie-mp-field" });
-    account.createSpan({ text: "公众号名称 · 仅预览" });
+    const account = group.createEl("label", { cls: "vie-mp-field is-wechat-only" });
+    account.createDiv({ cls: "vie-mp-field-label", text: "公众号名称，仅预览" });
     this.accountInput = account.createEl("input", { type: "text", placeholder: "公众号名称" });
     this.accountInput.addEventListener("input", () => {
       this.plugin.previewSettings.accountName = this.accountInput.value.slice(0, 40);
       this.updateReaderMetadata();
       this.plugin.saveSoon();
     });
-    group.createEl("p", { cls: "vie-mp-help", text: "外壳模拟微信阅读布局，实际显示以手机微信为准。" });
+    group.createEl("p", { cls: "vie-mp-help", text: "预览是本地模拟，实际显示以平台为准。" });
   }
 
   private buildToolbar(area: HTMLElement): void {
     const toolbar = area.createDiv("vie-mp-toolbar");
-    this.stats = toolbar.createDiv("vie-mp-toolbar-main").createSpan("vie-mp-stats");
-    const tools = toolbar.createDiv("vie-mp-toolbar-actions");
+    this.stats = createSpan("vie-mp-stats");
+    const tools = toolbar.createDiv("vie-mp-actions");
+    tools.append(this.stats);
     this.makeAction(tools, "复制正文", "body", () => this.copyRich()).addClass("mod-cta");
     const more = tools.createEl("details", { cls: "vie-mp-more" });
     more.createEl("summary", { text: "更多" });
@@ -305,7 +312,8 @@ export class WorkbenchView extends ItemView {
       if (event.key === "Escape") more.open = false;
     });
 
-    const options = toolbar.createDiv("vie-mp-preview-top");
+    const options = createDiv("vie-mp-preview-top");
+    toolbar.prepend(options);
     this.deviceButtons = this.makeToggle(options, [["手机", "phone"], ["桌面", "desktop"]], (value) => {
       this.plugin.previewSettings.device = value === "desktop" ? "desktop" : "phone";
       this.previewChanged();
@@ -350,7 +358,7 @@ export class WorkbenchView extends ItemView {
   }
 
   private makeToggle(parent: HTMLElement, items: [string, string][], picked: (value: string) => void): HTMLButtonElement[] {
-    const group = parent.createDiv({ cls: "vie-mp-reading-toggle", attr: { role: "group" } });
+    const group = parent.createDiv({ cls: "vie-mp-toggle", attr: { role: "group" } });
     return items.map(([text, value]) => {
       const button = group.createEl("button", { text, attr: { "data-value": value } });
       button.addEventListener("click", () => picked(value));
@@ -420,15 +428,17 @@ export class WorkbenchView extends ItemView {
   private renderImageBar(ids: string[]): void {
     this.imageBar.empty();
     if (this.platform !== "x" || !ids.length) return;
-    this.imageBar.createSpan({ text: "图片：在 X 里选中占位文字，再粘贴" });
+    this.imageBar.createEl("p", { text: "逐张复制图片，到 X 里选中对应的【图 n】粘贴" });
+    const row = this.imageBar.createDiv();
     ids.forEach((id, i) => {
-      const button = this.imageBar.createEl("button", { text: `图 ${i + 1}`, attr: { "aria-label": `复制图 ${i + 1}：${id}` } });
+      const button = row.createEl("button", { text: `图 ${i + 1}`, attr: { "aria-label": `复制图 ${i + 1}：${id}` } });
       button.addEventListener("click", () => {
         const asset = this.assets.get(id);
         if (!asset) return;
         copyImage(this.contentEl.win, asset).then(
           () => {
             button.setText(`图 ${i + 1} ✓`);
+            button.dataset.state = "success";
             this.showStatus(`图 ${i + 1} 已复制。到 X 里选中【图 ${i + 1}】，直接粘贴。`);
           },
           (error: unknown) => this.showError(error),
@@ -675,6 +685,20 @@ export class WorkbenchView extends ItemView {
     return "已复制 ✓";
   }
 
+  /** 复制封面的绝对路径：上传窗口里按 ⌘⇧G 粘贴，就能直接选中。 */
+  private async copyCoverPath(): Promise<string> {
+    const file = this.snapshot && this.app.metadataCache.getFirstLinkpathDest(parseImageLink(this.coverLink()).link, this.snapshot.notePath);
+    const { adapter } = this.app.vault;
+    if (!file || !(adapter instanceof FileSystemAdapter)) throw new Error("仓库里找不到这张封面，请重新选择");
+    await copyPlain(this.contentEl.win, adapter.getFullPath(file.path));
+    this.showStatus(Device.isMacOS ? "封面路径已复制。在上传窗口按 ⌘⇧G，粘贴后回车。" : "封面路径已复制。在上传窗口的文件名栏粘贴后回车。");
+    return "已复制 ✓";
+  }
+
+  private coverLink(): string {
+    return this.fields.cover.value.trim().replace(/^!?\[\[|\]\]$/g, "");
+  }
+
   private async exportHTML(): Promise<string> {
     const { html } = this.payload();
     const title = this.fields.title.value || "正文";
@@ -695,17 +719,15 @@ export class WorkbenchView extends ItemView {
   private async renderCover(): Promise<void> {
     const ticket = ++this.coverSequence;
     this.coverArea.empty();
-    const path = this.fields.cover.value.trim().replace(/^!?\[\[|\]\]$/g, "");
+    const path = this.coverLink();
     if (!path || !this.snapshot) return;
-    let message = `封面在${this.platform === "x" ? " X " : "微信"}里单独上传，不会随正文复制。`;
     try {
       const asset = await loadImage(this.app, this.snapshot.notePath, parseImageLink(path).link, this.plugin.options.compressImages);
       if (ticket !== this.coverSequence || this.closed) return;
       this.coverArea.createEl("img", { attr: { alt: "封面预览", src: asset.url } });
     } catch (error) {
       if (ticket !== this.coverSequence || this.closed) return;
-      message = "封面不可用：" + (error instanceof Error ? error.message : String(error));
+      this.coverArea.createEl("p", { cls: "vie-mp-help", text: "封面不可用：" + (error instanceof Error ? error.message : String(error)) });
     }
-    this.coverArea.createEl("p", { cls: "vie-mp-help", text: message });
   }
 }
